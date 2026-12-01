@@ -18,11 +18,23 @@ class MediaWatcherService : Service() {
 
     private val observers = ArrayList<FileObserver>()
 
+    @Volatile
+    private var started = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundSafe()
-        if (observers.isEmpty()) startWatching()
+        if (!started) {
+            started = true
+            // Todo el trabajo pesado (escaneo y copia) va en segundo plano para no congelar la app.
+            Thread {
+                try {
+                    startWatching()
+                } catch (_: Throwable) {
+                }
+            }.start()
+        }
         return START_STICKY
     }
 
@@ -69,7 +81,12 @@ class MediaWatcherService : Service() {
 
     private fun scanExisting(dir: File, pkg: String) {
         try {
-            dir.walkTopDown().maxDepth(3).filter { it.isFile }.take(800).forEach { handleFile(it, pkg) }
+            // Solo lo reciente (ultimos 14 dias) y un tope, para no copiar todo el historial ni llenar el almacenamiento.
+            val cutoff = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000
+            dir.walkTopDown().maxDepth(3)
+                .filter { it.isFile && it.lastModified() >= cutoff }
+                .take(300)
+                .forEach { handleFile(it, pkg) }
         } catch (_: Throwable) {
         }
     }

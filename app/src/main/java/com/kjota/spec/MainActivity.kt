@@ -68,6 +68,7 @@ import com.kjota.spec.ui.TextMain
 import com.kjota.spec.ui.TextSub
 import com.kjota.spec.update.Updater
 import com.kjota.spec.util.Perms
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -408,10 +409,37 @@ private fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var crash by remember {
+        mutableStateOf(
+            runCatching {
+                val f = File(context.getExternalFilesDir(null), "crash.txt")
+                if (f.exists()) f.readText() else ""
+            }.getOrDefault("")
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         Header("Ajustes")
         Column(Modifier.padding(horizontal = 20.dp)) {
+            if (crash.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(Surface1, RoundedCornerShape(14.dp))
+                        .border(1.dp, Danger, RoundedCornerShape(14.dp))
+                        .padding(14.dp)
+                ) {
+                    Text("Ultimo error detectado", color = Danger, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(crash.take(900), color = TextSub, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { File(context.getExternalFilesDir(null), "crash.txt").delete() }
+                            crash = ""
+                        },
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) { Text("Borrar", color = TextMain) }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
             SectionLabel("APPS VIGILADAS")
             InfoCard("WhatsApp y WhatsApp Business", "Se guardan los mensajes y la multimedia de ambos.")
             Spacer(Modifier.height(18.dp))
