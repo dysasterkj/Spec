@@ -1,0 +1,526 @@
+package com.kjota.spec
+
+import android.content.Intent
+import android.media.MediaPlayer
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.kjota.spec.data.MediaItem
+import com.kjota.spec.data.Message
+import com.kjota.spec.data.SpecDb
+import com.kjota.spec.service.MediaWatcherService
+import com.kjota.spec.ui.Accent
+import com.kjota.spec.ui.Bg
+import com.kjota.spec.ui.Border
+import com.kjota.spec.ui.Ok
+import com.kjota.spec.ui.Surface1
+import com.kjota.spec.ui.SpecTheme
+import com.kjota.spec.ui.TextMain
+import com.kjota.spec.ui.TextSub
+import com.kjota.spec.update.Updater
+import com.kjota.spec.util.Perms
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { SpecTheme { AppRoot() } }
+    }
+}
+
+private fun fmt(ts: Long): String =
+    android.text.format.DateFormat.format("dd MMM HH:mm", ts).toString()
+
+@Composable
+private fun resumeKey(): Int {
+    var key by remember { mutableIntStateOf(0) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) key++
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    return key
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val tick = resumeKey()
+
+    val notif = remember(tick) { Perms.notificationAccess(context) }
+    val files = remember(tick) { Perms.allFiles(context) }
+
+    // Arrancar el vigilante de multimedia cuando ya hay permiso de archivos.
+    DisposableEffect(files) {
+        if (files) {
+            val svc = Intent(context, MediaWatcherService::class.java)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    context.startForegroundService(svc) else context.startService(svc)
+            } catch (_: Throwable) {
+            }
+        }
+        onDispose { }
+    }
+
+    if (!notif || !files) {
+        Onboarding(notif, files)
+    } else {
+        MainScaffold()
+    }
+}
+
+@Composable
+private fun Onboarding(notif: Boolean, files: Boolean) {
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(22.dp)
+    ) {
+        Spacer(Modifier.height(18.dp))
+        Text("Spec", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Activa los permisos para empezar. La app lee solo tu propio telefono.",
+            color = TextSub, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp)
+        )
+        Spacer(Modifier.height(20.dp))
+
+        PermCard(
+            "Acceso a notificaciones",
+            "Para guardar el texto que llega",
+            done = notif,
+            action = "Activar"
+        ) { Perms.openNotificationSettings(context) }
+
+        Spacer(Modifier.height(12.dp))
+
+        PermCard(
+            "Acceso a archivos",
+            "Para copiar fotos, videos y notas de voz",
+            done = files,
+            action = "Activar"
+        ) { Perms.openAllFilesSettings(context) }
+
+        Spacer(Modifier.height(12.dp))
+
+        PermCard(
+            "Bateria sin limite",
+            "Para que no se detenga en segundo plano",
+            done = false,
+            action = "Abrir"
+        ) { Perms.openBatterySettings(context) }
+
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "Todo queda guardado solo en este telefono. No se inicia sesion en ninguna cuenta.",
+            color = TextSub, fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun PermCard(
+    title: String,
+    desc: String,
+    done: Boolean,
+    action: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(Surface1, RoundedCornerShape(16.dp))
+            .border(1.dp, Border, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(desc, color = TextSub, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (done) {
+            Text("Listo", color = Ok, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        } else {
+            Button(
+                onClick = onClick,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)
+            ) { Text(action, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun MainScaffold() {
+    var tab by remember { mutableIntStateOf(0) }
+    var sender by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        containerColor = Bg,
+        bottomBar = {
+            NavigationBar(containerColor = Surface1) {
+                NavItem(tab == 0, "Mensajes") { tab = 0; sender = null }
+                NavItem(tab == 1, "Multimedia") { tab = 1 }
+                NavItem(tab == 2, "Ajustes") { tab = 2 }
+            }
+        }
+    ) { inner ->
+        Box(Modifier.padding(inner).fillMaxSize().background(Bg)) {
+            when (tab) {
+                0 -> if (sender == null) MessagesScreen { sender = it }
+                else ConversationScreen(sender!!) { sender = null }
+                1 -> MediaScreen()
+                else -> SettingsScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowNav(selected: Boolean, label: String) {
+    val c = if (selected) Accent else TextSub
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(8.dp).background(c, CircleShape))
+        Text(
+            label, color = c, fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.NavItem(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    NavigationBarItem(
+        selected = selected,
+        onClick = onClick,
+        icon = { Box(Modifier.size(8.dp).background(if (selected) Accent else TextSub, CircleShape)) },
+        label = { Text(label, fontSize = 11.sp) },
+        colors = NavigationBarItemDefaults.colors(
+            selectedIconColor = Accent,
+            selectedTextColor = Accent,
+            unselectedIconColor = TextSub,
+            unselectedTextColor = TextSub,
+            indicatorColor = Surface1
+        )
+    )
+}
+
+@Composable
+private fun Header(title: String) {
+    Text(
+        title, color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp)
+    )
+}
+
+@Composable
+private fun MessagesScreen(onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val db = remember { SpecDb(context) }
+    val tick = resumeKey()
+    val messages by produceState(initialValue = emptyList<Message>(), tick) {
+        value = withContext(Dispatchers.IO) { db.recentMessages() }
+    }
+    // Ultimo mensaje por remitente
+    val latest = LinkedHashMap<String, Message>()
+    for (m in messages) if (!latest.containsKey(m.sender)) latest[m.sender] = m
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Mensajes")
+        if (latest.isEmpty()) {
+            EmptyHint("Aun no hay mensajes guardados.\nLlegaran apenas recibas uno por WhatsApp.")
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(latest.values.toList()) { m ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpen(m.sender) }.padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(m.sender)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m.sender, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(m.text, color = TextSub, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
+                        }
+                        Text(fmt(m.timestamp), color = TextSub, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationScreen(sender: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val db = remember { SpecDb(context) }
+    val msgs by produceState(initialValue = emptyList<Message>(), sender) {
+        value = withContext(Dispatchers.IO) { db.messagesBySender(sender) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("<", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onBack() }.padding(end = 14.dp))
+            Text(sender, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            items(msgs) { m ->
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        .background(Surface1, RoundedCornerShape(14.dp))
+                        .border(1.dp, Border, RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(m.text, color = TextMain, fontSize = 14.sp)
+                    Text(fmt(m.timestamp), color = TextSub, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp).align(Alignment.End))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaScreen() {
+    val context = LocalContext.current
+    val db = remember { SpecDb(context) }
+    var sub by remember { mutableIntStateOf(0) } // 0 voz,1 fotos,2 video
+    val tick = resumeKey()
+    val type = when (sub) { 0 -> "voice"; 1 -> "image"; else -> "video" }
+    val list by produceState(initialValue = emptyList<MediaItem>(), sub, tick) {
+        value = withContext(Dispatchers.IO) {
+            if (sub == 0) db.media("voice") + db.media("audio") else db.media(type)
+        }
+    }
+    val player = remember { MediaPlayer() }
+    DisposableEffect(Unit) { onDispose { try { player.release() } catch (_: Throwable) {} } }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Multimedia")
+        Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
+            Chip("Notas de voz", sub == 0) { sub = 0 }
+            Spacer(Modifier.width(8.dp))
+            Chip("Fotos", sub == 1) { sub = 1 }
+            Spacer(Modifier.width(8.dp))
+            Chip("Video", sub == 2) { sub = 2 }
+        }
+        if (list.isEmpty()) {
+            EmptyHint("Aun no hay archivos de este tipo.\nSe guardan solos cuando los recibas.")
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                items(list) { item ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            .background(Surface1, RoundedCornerShape(14.dp))
+                            .border(1.dp, Border, RoundedCornerShape(14.dp))
+                            .clickable {
+                                try {
+                                    player.reset()
+                                    player.setDataSource(item.path)
+                                    player.prepare()
+                                    player.start()
+                                } catch (_: Throwable) {}
+                            }
+                            .padding(13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(44.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) {
+                            Text("▶", color = Bg, fontSize = 16.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(fileLabel(item), color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(fmt(item.timestamp), color = TextSub, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun fileLabel(item: MediaItem): String {
+    val name = item.path.substringAfterLast('/')
+    return name
+}
+
+@Composable
+private fun SettingsScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Ajustes")
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            SectionLabel("APPS VIGILADAS")
+            InfoCard("WhatsApp y WhatsApp Business", "Se guardan los mensajes y la multimedia de ambos.")
+            Spacer(Modifier.height(18.dp))
+
+            SectionLabel("PERMISOS")
+            StatusRow("Acceso a notificaciones", Perms.notificationAccess(context))
+            StatusRow("Acceso a archivos", Perms.allFiles(context))
+            StatusRow("Permiso para instalar", Perms.canInstall(context))
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = { Perms.openInstallSettings(context) }) {
+                Text("Permitir instalar actualizaciones", color = TextMain)
+            }
+            Spacer(Modifier.height(18.dp))
+
+            SectionLabel("ACTUALIZACION")
+            InfoCard("Version actual", BuildConfig.VERSION_NAME)
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    if (busy) return@Button
+                    busy = true
+                    status = "Buscando..."
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) { Updater.check() }
+                        if (res.error != null) {
+                            status = "No se pudo comprobar (${res.error})"
+                            busy = false
+                        } else if (!res.updateAvailable) {
+                            status = "Ya tienes la ultima version."
+                            busy = false
+                        } else {
+                            status = "Descargando ${res.remoteVersion}..."
+                            val apk = withContext(Dispatchers.IO) { Updater.downloadApk(context) }
+                            busy = false
+                            if (apk == null) status = "No se pudo descargar."
+                            else {
+                                status = "Instalando..."
+                                Updater.install(context, apk)
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)
+            ) {
+                if (busy) CircularProgressIndicator(color = Bg, modifier = Modifier.size(18.dp))
+                else Text("Buscar actualizacion", fontWeight = FontWeight.Bold)
+            }
+            if (status.isNotEmpty()) {
+                Text(status, color = TextSub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+            Text(
+                "Se descarga sola desde GitHub y se instala sin reinstalar a mano.",
+                color = TextSub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(t: String) {
+    Text(t, color = TextSub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(bottom = 9.dp, top = 2.dp))
+}
+
+@Composable
+private fun InfoCard(title: String, value: String) {
+    Column(
+        Modifier.fillMaxWidth().background(Surface1, RoundedCornerShape(14.dp))
+            .border(1.dp, Border, RoundedCornerShape(14.dp)).padding(15.dp)
+    ) {
+        Text(title, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(value, color = TextSub, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun StatusRow(label: String, ok: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = TextMain, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(if (ok) "Activo" else "Falta", color = if (ok) Ok else TextSub, fontSize = 12.5f.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val bg = if (selected) Accent else Surface1
+    val fg = if (selected) Bg else TextMain
+    Box(
+        Modifier.background(bg, RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) Accent else Border, RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) { Text(label, color = fg, fontSize = 12.5f.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+private fun Avatar(name: String) {
+    val initials = name.trim().take(2).uppercase()
+    Box(Modifier.size(46.dp).background(Color(0xFF2A2A31), CircleShape), contentAlignment = Alignment.Center) {
+        Text(initials, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text, color = TextSub, fontSize = 13.sp, modifier = Modifier.padding(32.dp))
+    }
+}
