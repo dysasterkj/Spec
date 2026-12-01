@@ -462,6 +462,22 @@ private fun SettingsScreen() {
     }
     var progress by remember { mutableStateOf<Int?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val diag = remember {
+        val base = Environment.getExternalStorageDirectory()
+        fun info(sub: String): String {
+            val d = File(base, "Android/media/com.whatsapp/WhatsApp/Media/$sub")
+            if (!d.exists()) return "carpeta no existe"
+            val n = runCatching {
+                d.walkTopDown().maxDepth(3).filter { it.isFile }.take(5000).count()
+            }.getOrDefault(-1)
+            return if (n < 0) "sin acceso" else "$n archivos"
+        }
+        listOf(
+            "Notas de voz" to info("WhatsApp Voice Notes"),
+            "Fotos" to info("WhatsApp Images"),
+            "Video" to info("WhatsApp Video")
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         Header("Ajustes")
@@ -496,6 +512,18 @@ private fun SettingsScreen() {
             Spacer(Modifier.height(6.dp))
             OutlinedButton(onClick = { Perms.openInstallSettings(context) }) {
                 Text("Permitir instalar actualizaciones", color = TextMain)
+            }
+            Spacer(Modifier.height(18.dp))
+
+            SectionLabel("DIAGNOSTICO (carpetas de WhatsApp)")
+            diag.forEach { (k, v) ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(k, color = TextMain, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(v, color = if (v.endsWith("archivos")) Ok else Danger, fontSize = 13.sp)
+                }
             }
             Spacer(Modifier.height(18.dp))
 

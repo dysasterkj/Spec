@@ -18,6 +18,14 @@ class MediaWatcherService : Service() {
 
     private val observers = ArrayList<FileObserver>()
 
+    private val mediaSubdirs = listOf(
+        "WhatsApp Voice Notes",
+        "WhatsApp Audio",
+        "WhatsApp Images",
+        "WhatsApp Video",
+        "WhatsApp Animated Gifs"
+    )
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -80,15 +88,21 @@ class MediaWatcherService : Service() {
         }
     }
 
-    private fun scanExisting(dir: File, pkg: String) {
-        try {
-            // Solo lo reciente (ultimos 14 dias) y un tope, para no copiar todo el historial ni llenar el almacenamiento.
-            val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
-            dir.walkTopDown().maxDepth(3)
-                .filter { it.isFile && it.lastModified() >= cutoff }
-                .take(300)
-                .forEach { handleFile(it, pkg) }
-        } catch (_: Throwable) {
+    private fun scanExisting(mediaDir: File, pkg: String) {
+        // Ultimos 30 dias, carpeta por carpeta (con tope por carpeta) para que las notas de voz
+        // no queden fuera aunque haya muchas fotos o videos.
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        for (sub in mediaSubdirs) {
+            val d = File(mediaDir, sub)
+            if (!d.exists()) continue
+            try {
+                d.walkTopDown().maxDepth(3)
+                    .filter { it.isFile && it.lastModified() >= cutoff }
+                    .sortedByDescending { it.lastModified() }
+                    .take(200)
+                    .forEach { handleFile(it, pkg) }
+            } catch (_: Throwable) {
+            }
         }
     }
 
