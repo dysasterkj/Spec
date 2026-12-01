@@ -18,23 +18,18 @@ class MediaWatcherService : Service() {
 
     private val observers = ArrayList<FileObserver>()
 
-    @Volatile
-    private var started = false
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundSafe()
-        if (!started) {
-            started = true
-            // Todo el trabajo pesado (escaneo y copia) va en segundo plano para no congelar la app.
-            Thread {
-                try {
-                    startWatching()
-                } catch (_: Throwable) {
-                }
-            }.start()
-        }
+        // En cada arranque (incluida cada apertura de la app) re-escanea y copia lo nuevo.
+        Thread {
+            try {
+                scanAll()
+                ensureObservers()
+            } catch (_: Throwable) {
+            }
+        }.start()
         return START_STICKY
     }
 
@@ -59,30 +54,36 @@ class MediaWatcherService : Service() {
         }
     }
 
-    private fun startWatching() {
+    private fun scanAll() {
         val base = Environment.getExternalStorageDirectory()
-        val packages = listOf("com.whatsapp", "com.whatsapp.w4b")
-        for (pkg in packages) {
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val mediaDir = File(base, "Android/media/$pkg/WhatsApp/Media")
+            if (mediaDir.exists()) scanExisting(mediaDir, pkg)
+        }
+    }
+
+    private fun ensureObservers() {
+        if (observers.isNotEmpty()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val base = Environment.getExternalStorageDirectory()
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
             val mediaDir = File(base, "Android/media/$pkg/WhatsApp/Media")
             if (!mediaDir.exists()) continue
-            scanExisting(mediaDir, pkg)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val obs = object : FileObserver(mediaDir, CREATE or CLOSE_WRITE or MOVED_TO) {
-                    override fun onEvent(event: Int, path: String?) {
-                        if (path == null) return
-                        handleFile(File(mediaDir, path), pkg)
-                    }
+            val obs = object : FileObserver(mediaDir, CREATE or CLOSE_WRITE or MOVED_TO) {
+                override fun onEvent(event: Int, path: String?) {
+                    if (path == null) return
+                    handleFile(File(mediaDir, path), pkg)
                 }
-                obs.startWatching()
-                observers.add(obs)
             }
+            obs.startWatching()
+            observers.add(obs)
         }
     }
 
     private fun scanExisting(dir: File, pkg: String) {
         try {
             // Solo lo reciente (ultimos 14 dias) y un tope, para no copiar todo el historial ni llenar el almacenamiento.
-            val cutoff = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000
+            val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
             dir.walkTopDown().maxDepth(3)
                 .filter { it.isFile && it.lastModified() >= cutoff }
                 .take(300)

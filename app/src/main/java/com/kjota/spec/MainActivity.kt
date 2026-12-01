@@ -40,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -111,7 +112,7 @@ fun AppRoot() {
     val files = remember(tick) { Perms.allFiles(context) }
 
     // Arrancar el vigilante de multimedia cuando ya hay permiso de archivos.
-    DisposableEffect(files) {
+    LaunchedEffect(files, tick) {
         if (files) {
             val svc = Intent(context, MediaWatcherService::class.java)
             try {
@@ -120,7 +121,6 @@ fun AppRoot() {
             } catch (_: Throwable) {
             }
         }
-        onDispose { }
     }
 
     if (!notif || !files) {
