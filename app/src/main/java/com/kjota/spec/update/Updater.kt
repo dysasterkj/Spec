@@ -36,7 +36,7 @@ object Updater {
         }
     }
 
-    fun downloadApk(context: Context): File? {
+    fun downloadApk(context: Context, onProgress: (Int) -> Unit = {}): File? {
         return try {
             val conn = URL(APK_URL).openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = true
@@ -44,10 +44,31 @@ object Updater {
             conn.readTimeout = 60000
             conn.setRequestProperty("User-Agent", "Spec-App")
             if (conn.responseCode != 200) return null
+            val total = conn.contentLengthLong
             val dir = File(context.cacheDir, "apk")
             if (!dir.exists()) dir.mkdirs()
             val out = File(dir, "spec-update.apk")
-            conn.inputStream.use { input -> out.outputStream().use { o -> input.copyTo(o) } }
+            conn.inputStream.use { input ->
+                out.outputStream().use { o ->
+                    val buf = ByteArray(16 * 1024)
+                    var done = 0L
+                    var lastPct = -1
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        o.write(buf, 0, read)
+                        done += read
+                        if (total > 0) {
+                            val pct = ((done * 100) / total).toInt()
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                onProgress(pct)
+                            }
+                        }
+                    }
+                }
+            }
+            onProgress(100)
             out
         } catch (e: Throwable) {
             null

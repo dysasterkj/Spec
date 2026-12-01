@@ -9,7 +9,19 @@ class SpecNotificationListener : NotificationListenerService() {
 
     private val packages = setOf("com.whatsapp", "com.whatsapp.w4b")
 
+    override fun onListenerConnected() {
+        // Al conectar, captura lo que ya este en la barra de notificaciones.
+        try {
+            activeNotifications?.forEach { process(it) }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        process(sbn)
+    }
+
+    private fun process(sbn: StatusBarNotification) {
         try {
             if (sbn.packageName !in packages) return
             val n = sbn.notification ?: return

@@ -4,6 +4,10 @@ import android.content.Intent
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.FileProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -284,6 +288,7 @@ private fun MessagesScreen(onOpen: (String) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         Header("Mensajes")
+        HeaderStatus()
         if (latest.isEmpty()) {
             EmptyHint("Aun no hay mensajes guardados.\nLlegaran apenas recibas uno por WhatsApp.")
         } else {
@@ -356,6 +361,7 @@ private fun MediaScreen() {
 
     Column(Modifier.fillMaxSize()) {
         Header("Multimedia")
+        HeaderStatus()
         Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
             Chip("Notas de voz", sub == 0) { sub = 0 }
             Spacer(Modifier.width(8.dp))
@@ -373,12 +379,16 @@ private fun MediaScreen() {
                             .background(Surface1, RoundedCornerShape(14.dp))
                             .border(1.dp, Border, RoundedCornerShape(14.dp))
                             .clickable {
-                                try {
-                                    player.reset()
-                                    player.setDataSource(item.path)
-                                    player.prepare()
-                                    player.start()
-                                } catch (_: Throwable) {}
+                                when (item.type) {
+                                    "video" -> openExternal(context, item.path, "video/*")
+                                    "image" -> openExternal(context, item.path, "image/*")
+                                    else -> try {
+                                        player.reset()
+                                        player.setDataSource(item.path)
+                                        player.prepare()
+                                        player.start()
+                                    } catch (_: Throwable) {}
+                                }
                             }
                             .padding(13.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -417,6 +427,8 @@ private fun SettingsScreen() {
             }.getOrDefault("")
         )
     }
+    var progress by remember { mutableStateOf<Int?>(null) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     Column(Modifier.fillMaxSize()) {
         Header("Ajustes")
@@ -457,36 +469,27 @@ private fun SettingsScreen() {
             SectionLabel("ACTUALIZACION")
             InfoCard("Version actual", BuildConfig.VERSION_NAME)
             Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    if (busy) return@Button
-                    busy = true
-                    status = "Buscando..."
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) { Updater.check() }
-                        if (res.error != null) {
-                            status = "No se pudo comprobar (${res.error})"
-                            busy = false
-                        } else if (!res.updateAvailable) {
-                            status = "Ya tienes la ultima version."
-                            busy = false
-                        } else {
-                            status = "Descargando ${res.remoteVersion}..."
-                            val apk = withContext(Dispatchers.IO) { Updater.downloadApk(context) }
+            UpdateButton(progress, busy) {
+                busy = true
+                status = ""
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { Updater.check() }
+                    when {
+                        res.error != null -> { status = "No se pudo comprobar (${res.error})"; busy = false }
+                        !res.updateAvailable -> { status = "Ya tienes la ultima version."; busy = false }
+                        else -> {
+                            status = "Nueva version ${res.remoteVersion}"
+                            progress = 0
+                            val apk = withContext(Dispatchers.IO) {
+                                Updater.downloadApk(context) { p -> mainHandler.post { progress = p } }
+                            }
+                            progress = null
                             busy = false
                             if (apk == null) status = "No se pudo descargar."
-                            else {
-                                status = "Instalando..."
-                                Updater.install(context, apk)
-                            }
+                            else { status = "Instalando..."; Updater.install(context, apk) }
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)
-            ) {
-                if (busy) CircularProgressIndicator(color = Bg, modifier = Modifier.size(18.dp))
-                else Text("Buscar actualizacion", fontWeight = FontWeight.Bold)
+                }
             }
             if (status.isNotEmpty()) {
                 Text(status, color = TextSub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
@@ -551,5 +554,75 @@ private fun Avatar(name: String) {
 private fun EmptyHint(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(text, color = TextSub, fontSize = 13.sp, modifier = Modifier.padding(32.dp))
+    }
+}
+
+@Composable
+private fun HeaderStatus() {
+    val context = LocalContext.current
+    val notifOn = Perms.notificationAccess(context)
+    val base = Environment.getExternalStorageDirectory()
+    val wa = runCatching { File(base, "Android/media/com.whatsapp/WhatsApp/Media").exists() }.getOrDefault(false)
+    val wb = runCatching { File(base, "Android/media/com.whatsapp.w4b/WhatsApp/Media").exists() }.getOrDefault(false)
+    val apps = buildList {
+        if (wa) add("WhatsApp")
+        if (wb) add("Business")
+    }.joinToString(" · ").ifEmpty { "WhatsApp" }
+    Row(
+        Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(8.dp).background(if (notifOn) Ok else Danger, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (notifOn) "Escuchando $apps" else "Sin acceso a notificaciones",
+            color = if (notifOn) Ok else Danger, fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun UpdateButton(progress: Int?, busy: Boolean, onClick: () -> Unit) {
+    val label = when {
+        progress != null -> "Descargando ${progress.coerceIn(0, 100)}%"
+        busy -> "Buscando..."
+        else -> "Buscar actualizacion"
+    }
+    val clickable = progress == null && !busy
+    Box(
+        Modifier.fillMaxWidth().height(50.dp)
+            .background(if (progress != null) Surface1 else Accent, RoundedCornerShape(12.dp))
+            .border(1.dp, Accent, RoundedCornerShape(12.dp))
+            .then(if (clickable) Modifier.clickable { onClick() } else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        if (progress != null) {
+            Box(
+                Modifier.align(Alignment.CenterStart)
+                    .fillMaxWidth(progress.coerceIn(0, 100) / 100f)
+                    .height(50.dp)
+                    .background(Accent, RoundedCornerShape(12.dp))
+            )
+        }
+        Text(
+            label,
+            color = if (progress != null) TextMain else Bg,
+            fontSize = 14.5f.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+private fun openExternal(context: android.content.Context, path: String, mime: String) {
+    try {
+        val f = File(path)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", f)
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(i)
+    } catch (_: Throwable) {
     }
 }
