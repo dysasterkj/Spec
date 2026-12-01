@@ -60,6 +60,7 @@ import com.kjota.spec.service.MediaWatcherService
 import com.kjota.spec.ui.Accent
 import com.kjota.spec.ui.Bg
 import com.kjota.spec.ui.Border
+import com.kjota.spec.ui.Danger
 import com.kjota.spec.ui.Ok
 import com.kjota.spec.ui.Surface1
 import com.kjota.spec.ui.SpecTheme
@@ -227,15 +228,15 @@ private fun MainScaffold() {
 }
 
 @Composable
-private fun RowNav(selected: Boolean, label: String) {
-    val c = if (selected) Accent else TextSub
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(8.dp).background(c, CircleShape))
-        Text(
-            label, color = c, fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            modifier = Modifier.padding(top = 4.dp)
-        )
+private fun MiniSwitch(on: Boolean) {
+    val track = if (on) Ok else Danger
+    Box(
+        Modifier.width(34.dp).height(18.dp)
+            .background(track, RoundedCornerShape(999.dp))
+            .padding(2.dp),
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
+    ) {
+        Box(Modifier.size(14.dp).background(Color(0xFFF5F5F7), CircleShape))
     }
 }
 
@@ -248,14 +249,14 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     NavigationBarItem(
         selected = selected,
         onClick = onClick,
-        icon = { Box(Modifier.size(8.dp).background(if (selected) Accent else TextSub, CircleShape)) },
+        icon = { MiniSwitch(selected) },
         label = { Text(label, fontSize = 11.sp) },
         colors = NavigationBarItemDefaults.colors(
             selectedIconColor = Accent,
-            selectedTextColor = Accent,
+            selectedTextColor = TextMain,
             unselectedIconColor = TextSub,
             unselectedTextColor = TextSub,
-            indicatorColor = Surface1
+            indicatorColor = Color.Transparent
         )
     )
 }
