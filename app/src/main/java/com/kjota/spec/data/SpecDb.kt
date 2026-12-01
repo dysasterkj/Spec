@@ -12,7 +12,7 @@ class SpecDb(context: Context) :
         db.execSQL(
             "CREATE TABLE messages (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
-                "pkg TEXT, sender TEXT, text TEXT, ts INTEGER)"
+                "pkg TEXT, sender TEXT, author TEXT, text TEXT, ts INTEGER)"
         )
         db.execSQL(
             "CREATE TABLE media (" +
@@ -22,24 +22,43 @@ class SpecDb(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS messages")
-        db.execSQL("DROP TABLE IF EXISTS media")
-        onCreate(db)
+        if (oldVersion < 2) {
+            // Rehacemos solo mensajes (agrega columna author y limpia el formato viejo); la multimedia se conserva.
+            db.execSQL("DROP TABLE IF EXISTS messages")
+            db.execSQL(
+                "CREATE TABLE messages (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                    "pkg TEXT, sender TEXT, author TEXT, text TEXT, ts INTEGER)"
+            )
+        }
     }
 
-    fun insertMessage(pkg: String, sender: String, text: String, ts: Long) {
+    fun insertMessage(pkg: String, sender: String, author: String, text: String, ts: Long) {
         val db = writableDatabase
+        // Dedupe exacto: WhatsApp reenvia el historial en cada notificacion, pero cada mensaje real conserva su hora.
         val c = db.rawQuery(
-            "SELECT id FROM messages WHERE sender=? AND text=? AND ts>?",
-            arrayOf(sender, text, (ts - 8000).toString())
+            "SELECT id FROM messages WHERE sender=? AND text=? AND ts=?",
+            arrayOf(sender, text, ts.toString())
         )
         val dup = c.moveToFirst()
         c.close()
         if (dup) return
         val v = ContentValues().apply {
-            put("pkg", pkg); put("sender", sender); put("text", text); put("ts", ts)
+            put("pkg", pkg); put("sender", sender); put("author", author); put("text", text); put("ts", ts)
         }
         db.insert("messages", null, v)
+    }
+
+    fun deleteMessages(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (id in ids) db.delete("messages", "id=?", arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun insertMedia(pkg: String, sender: String, path: String, type: String, ts: Long) {
@@ -49,15 +68,18 @@ class SpecDb(context: Context) :
         writableDatabase.insertWithOnConflict("media", null, v, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
-    fun recentMessages(limit: Int = 1000): List<Message> {
+    fun recentMessages(limit: Int = 2000): List<Message> {
         val list = ArrayList<Message>()
         val c = readableDatabase.rawQuery(
-            "SELECT id,pkg,sender,text,ts FROM messages ORDER BY ts DESC LIMIT ?",
+            "SELECT id,pkg,sender,author,text,ts FROM messages ORDER BY ts DESC LIMIT ?",
             arrayOf(limit.toString())
         )
         while (c.moveToNext()) {
             list.add(
-                Message(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4))
+                Message(
+                    c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
+                    c.getString(3) ?: "", c.getString(4) ?: "", c.getLong(5)
+                )
             )
         }
         c.close()
@@ -67,12 +89,15 @@ class SpecDb(context: Context) :
     fun messagesBySender(sender: String): List<Message> {
         val list = ArrayList<Message>()
         val c = readableDatabase.rawQuery(
-            "SELECT id,pkg,sender,text,ts FROM messages WHERE sender=? ORDER BY ts ASC",
+            "SELECT id,pkg,sender,author,text,ts FROM messages WHERE sender=? ORDER BY ts ASC",
             arrayOf(sender)
         )
         while (c.moveToNext()) {
             list.add(
-                Message(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4))
+                Message(
+                    c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
+                    c.getString(3) ?: "", c.getString(4) ?: "", c.getLong(5)
+                )
             )
         }
         c.close()
@@ -105,6 +130,6 @@ class SpecDb(context: Context) :
 
     companion object {
         const val DB_NAME = "spec.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
     }
 }

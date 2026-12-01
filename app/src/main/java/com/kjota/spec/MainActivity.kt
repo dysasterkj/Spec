@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -315,29 +316,61 @@ private fun MessagesScreen(onOpen: (String) -> Unit) {
 @Composable
 private fun ConversationScreen(sender: String, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val db = remember { SpecDb(context) }
-    val msgs by produceState(initialValue = emptyList<Message>(), sender) {
+    var refresh by remember { mutableIntStateOf(0) }
+    val msgs by produceState(initialValue = emptyList<Message>(), sender, refresh) {
         value = withContext(Dispatchers.IO) { db.messagesBySender(sender) }
     }
+    val selected = remember { mutableStateListOf<Long>() }
+
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("<", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable { onBack() }.padding(end = 14.dp))
-            Text(sender, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (selected.isEmpty()) {
+                Text("<", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onBack() }.padding(end = 14.dp))
+                Text(sender, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            } else {
+                Text("${selected.size} seleccionados", color = TextMain, fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("Eliminar", color = Danger, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable {
+                        val ids = selected.toList()
+                        scope.launch {
+                            withContext(Dispatchers.IO) { db.deleteMessages(ids) }
+                            selected.clear()
+                            refresh++
+                        }
+                    })
+            }
+        }
+        if (selected.isEmpty() && msgs.isNotEmpty()) {
+            Text(
+                "Toca un mensaje para seleccionarlo y luego Eliminar.",
+                color = TextSub, fontSize = 11.sp,
+                modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
+            )
         }
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             items(msgs) { m ->
+                val isSel = selected.contains(m.id)
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                        .background(Surface1, RoundedCornerShape(14.dp))
-                        .border(1.dp, Border, RoundedCornerShape(14.dp))
+                        .background(if (isSel) Color(0x33FF7A00) else Surface1, RoundedCornerShape(14.dp))
+                        .border(1.dp, if (isSel) Accent else Border, RoundedCornerShape(14.dp))
+                        .clickable { if (isSel) selected.remove(m.id) else selected.add(m.id) }
                         .padding(12.dp)
                 ) {
+                    if (m.author.isNotEmpty() && m.author != sender) {
+                        Text(m.author, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 3.dp))
+                    }
                     Text(m.text, color = TextMain, fontSize = 14.sp)
-                    Text(fmt(m.timestamp), color = TextSub, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp).align(Alignment.End))
+                    Text(fmt(m.timestamp), color = TextSub, fontSize = 10.sp,
+                        modifier = Modifier.padding(top = 4.dp).align(Alignment.End))
                 }
             }
         }
