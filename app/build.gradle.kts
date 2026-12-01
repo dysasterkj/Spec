@@ -16,12 +16,23 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        create("app") {
+            storeFile = file("spec.keystore")
+            storePassword = "specpass"
+            keyAlias = "spec"
+            keyPassword = "specpass"
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("app")
         }
         getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("app")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
